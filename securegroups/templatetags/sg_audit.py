@@ -1,5 +1,14 @@
-from django.template.defaulttags import register
+import re
+
+from django.template import Library
 from django.utils.safestring import mark_safe
+
+register = Library()
+
+
+@register.filter
+def audit_tooltip(message):
+    return re.sub(r"<br\s*/?\s*>", "\n", str(message or ""), flags=re.IGNORECASE)
 
 
 @register.simple_tag()

@@ -1,6 +1,6 @@
 {% extends "allianceauth/base-bs5.html" %}
 
-{% load i18n evelinks %}
+{% load i18n evelinks sg_audit %}
 
 {% block page_title %}{% translate "Secure Group Audit" %}{% endblock %}
 {% block header_nav_brand %}{% translate "Secure Group Audit" %}{% endblock %}
@@ -56,11 +56,11 @@
                     <input type="hidden" name="sort" value="{{ active_sort.key }}">
                     <input type="hidden" name="direction" value="{{ active_sort.direction }}">
                 {% endif %}
-                <div class="col-12 col-sm">
+                <div class="col-12 col-lg">
                     <label class="form-label" for="audit-search">{% translate "Search members" %}</label>
                     <input type="search" class="form-control" name="q" id="audit-search" value="{{ search }}">
                 </div>
-                <div class="col col-sm-auto">
+                <div class="col-6 col-sm-auto">
                     <label class="form-label" for="audit-pending">{% translate "Pending removal" %}</label>
                     <select class="form-select" name="pending" id="audit-pending">
                         <option value="">{% translate "All members" %}</option>
@@ -68,6 +68,17 @@
                         <option value="no"{% if pending == "no" %} selected{% endif %}>{% translate "No" %}</option>
                     </select>
                 </div>
+                {% for control in result_controls %}
+                    <div class="col-6 col-sm-auto">
+                        <label class="form-label text-break" for="audit-{{ control.name }}">{{ control.label }}</label>
+                        <select class="form-select" name="{{ control.name }}" id="audit-{{ control.name }}">
+                            <option value="">{% translate "All results" %}</option>
+                            {% for value, label in result_labels.items %}
+                                <option value="{{ value }}"{% if control.selected == value %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% endfor %}
                 <div class="col-auto">
                     <button class="btn btn-primary" type="submit">{% translate "Apply filters" %}</button>
                 </div>
@@ -139,11 +150,11 @@
                                         {% for result in checks %}
                                             <td>
                                                 {% if result.check == True %}
-                                                    <span class="badge bg-success-subtle text-success-emphasis" title="{{ result.message }}">{% translate "Pass" %}</span>
+                                                    <span class="badge bg-success-subtle text-success-emphasis" title="{{ result.message|audit_tooltip }}">{% translate "Pass" %}</span>
                                                 {% elif result.check == False %}
-                                                    <span class="badge bg-danger-subtle text-danger-emphasis" title="{{ result.message }}">{% translate "Fail" %}</span>
+                                                    <span class="badge bg-danger-subtle text-danger-emphasis" title="{{ result.message|audit_tooltip }}">{% translate "Fail" %}</span>
                                                 {% else %}
-                                                    <span class="badge bg-secondary-subtle text-secondary-emphasis" title="{{ result.message }}">{% translate "Not checked" %}</span>
+                                                    <span class="badge bg-secondary-subtle text-secondary-emphasis" title="{{ result.message|audit_tooltip }}">{% translate "Not checked" %}</span>
                                                 {% endif %}
                                             </td>
                                         {% endfor %}

@@ -173,6 +173,63 @@ class SavedAuditTests(TestCase):
         self.assertFalse(response.context["active_sort"]["explicit"])
         self.assertContains(response, 'data-sort-key="user" aria-sort="ascending"')
 
+    def test_filters_saved_results_across_pages_and_combines_multiple_checks(self):
+        other_filter = UserInGroupFilter.objects.create(name="Group check", description="Required group")
+        other_binding = SmartFilter.objects.get(content_type__model="useringroupfilter", object_id=other_filter.pk)
+        self.smart_group.filters.add(other_binding)
+        first_key, second_key = str(self.binding.pk), str(other_binding.pk)
+        first_param, second_param = f"result_{first_key}", f"result_{second_key}"
+
+        User.objects.bulk_create([User(username=f"pilot-{number:02d}") for number in range(51)])
+        passers = list(User.objects.filter(username__startswith="pilot-").order_by("username"))
+        unknown = [AuthUtils.create_user(name) for name in ("null-result", "missing-check", "no-snapshot")]
+        User.groups.through.objects.bulk_create([
+            User.groups.through(user=member, group=self.group) for member in [*passers, *unknown]
+        ])
+        failed = self.result(False, "Failed")
+        failed.checks[second_key] = {"check": True, "message": ""}
+        publish_member_audit(self.smart_group, timezone.now(), [
+            failed,
+            MemberAuditResult(group=self.smart_group, user=unknown[0], checks={first_key: {"check": None}}),
+            MemberAuditResult(group=self.smart_group, user=unknown[1], checks={second_key: {"check": True}}),
+            *[MemberAuditResult(group=self.smart_group, user=member, checks={
+                first_key: {"check": True}, second_key: {"check": member == passers[-1]},
+            }) for member in passers],
+        ])
+
+        with patch.object(AltCorpFilter, "audit_filter", side_effect=AssertionError) as audit:
+            response = self.client.get(self.url, {first_param: "pass", "q": "pilot"})
+            self.assertEqual(response.context["page_obj"].paginator.count, 51)
+            self.assertContains(response, f'{first_param}=pass&amp;q=pilot&amp;page=2')
+            self.assertContains(response, '<option value="pass" selected>Pass</option>')
+
+            cases = (
+                ({first_param: "fail"}, {self.member}),
+                ({first_param: "unchecked"}, set(unknown)),
+                ({first_param: "pass", second_param: "pass", "sort": second_key}, {passers[-1]}),
+                ({first_param: "fail", second_param: "fail"}, set()),
+            )
+            for params, expected in cases:
+                with self.subTest(params=params):
+                    response = self.client.get(self.url, params)
+                    self.assertEqual({member for member, _ in response.context["rows"]}, expected)
+            audit.assert_not_called()
+
+        self.assertContains(response, "No members match these filters.")
+        self.assertContains(response, f'name="{first_param}"')
+        self.assertContains(response, f'name="{second_param}"')
+
+        response = self.client.get(self.url, {first_param: "invalid", "result_999999": "fail"})
+        self.assertEqual(response.context["page_obj"].paginator.count, 55)
+
+    def test_audit_tooltip_displays_break_tags_as_line_breaks_and_escapes_other_text(self):
+        message = 'Pilot "One"<br>Pilot & Two<BR />Pilot Three<br/>Pilot <Four>'
+        publish_member_audit(self.smart_group, timezone.now(), [self.result(True, message)])
+
+        response = self.client.get(self.url)
+        self.assertContains(response, 'title="Pilot &quot;One&quot;\nPilot &amp; Two\nPilot Three\nPilot &lt;Four&gt;"')
+        self.assertEqual(self.client.post(self.filter_url).json()[0]["message"], message)
+
     def test_user_and_organization_sort_use_the_displayed_names(self):
         alpha = AuthUtils.create_user("zz-account")
         zulu = AuthUtils.create_user("aaa-account")

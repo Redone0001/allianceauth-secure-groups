@@ -23,6 +23,8 @@ from .tasks import run_smart_group_update
 logger = get_extension_logger(__name__)
 
 AUDIT_PAGE_SIZE = 50
+AUDIT_RESULT_LABELS = {"pass": _("Pass"), "fail": _("Fail"), "unchecked": _("Not checked")}
+AUDIT_CHECK_VALUES = {"pass": ("true", "1"), "fail": ("false", "0")}
 
 
 class AuditCheckValue(Func):
@@ -187,6 +189,35 @@ def audit_sort_columns(filters, requested_key, requested_direction):
     return columns, active_sort
 
 
+def saved_audit_check(smart_group, filter_id):
+    return MemberAuditResult.objects.filter(group=smart_group, user_id=OuterRef("pk")).alias(
+        check_value=Cast(AuditCheckValue(filter_id), CharField()),
+    )
+
+
+def filter_audit_members(users, smart_group, columns, params):
+    controls = []
+    for column in columns:
+        key = column["key"]
+        if not key.isdecimal():
+            continue
+
+        name = f"result_{key}"
+        selected = params.get(name, "")
+        if selected == "unchecked":
+            known = saved_audit_check(smart_group, key).filter(
+                check_value__in=AUDIT_CHECK_VALUES["pass"] + AUDIT_CHECK_VALUES["fail"],
+            )
+            users = users.filter(~Exists(known))
+        elif selected in AUDIT_CHECK_VALUES:
+            matching = saved_audit_check(smart_group, key).filter(check_value__in=AUDIT_CHECK_VALUES[selected])
+            users = users.filter(Exists(matching))
+        else:
+            selected = ""
+        controls.append({"name": name, "label": column["label"], "selected": selected})
+    return users, controls
+
+
 def order_audit_members(users, smart_group, sort):
     key, direction = sort["key"], sort["direction"]
     users = users.alias(audit_name=Lower(Coalesce(
@@ -212,13 +243,11 @@ def order_audit_members(users, smart_group, sort):
 
     first, second = (0, 1) if direction == "fail" else (1, 0)
     rank = Case(
-        When(check_value__in=("false", "0"), then=Value(first)),
-        When(check_value__in=("true", "1"), then=Value(second)),
+        When(check_value__in=AUDIT_CHECK_VALUES["fail"], then=Value(first)),
+        When(check_value__in=AUDIT_CHECK_VALUES["pass"], then=Value(second)),
         default=Value(2),
     )
-    saved_rank = MemberAuditResult.objects.filter(group=smart_group, user_id=OuterRef("pk")).alias(
-        check_value=Cast(AuditCheckValue(key), CharField()),
-    ).annotate(rank=rank).values("rank")
+    saved_rank = saved_audit_check(smart_group, key).annotate(rank=rank).values("rank")
     # Missing results and explicit nulls stay last in either direction.
     return users.alias(audit_rank=Coalesce(Subquery(saved_rank), Value(2))).order_by("audit_rank", *by_name)
 
@@ -249,6 +278,7 @@ def groups_manager_view(request, sg_id=None):
         users = users.filter(pending_removal=(pending == "yes"))
 
     columns, active_sort = audit_sort_columns(filters, request.GET.get("sort"), request.GET.get("direction"))
+    users, result_controls = filter_audit_members(users, sg, columns, request.GET)
     users = order_audit_members(users, sg, active_sort)
     page = Paginator(users, AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
     members = list(page)
@@ -264,6 +294,7 @@ def groups_manager_view(request, sg_id=None):
         "sg": sg, "filters": filters, "rows": rows, "page_obj": page,
         "search": search, "pending": pending,
         "columns": columns, "active_sort": active_sort,
+        "result_controls": result_controls, "result_labels": AUDIT_RESULT_LABELS,
     }
 
     return render(request, "smartgroups/audit.html", context=context)
