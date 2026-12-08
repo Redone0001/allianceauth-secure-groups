@@ -8,6 +8,8 @@ from celery import chain, shared_task
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from allianceauth.notifications import notify
@@ -15,7 +17,8 @@ from allianceauth.services.hooks import get_extension_logger
 
 from . import app_settings
 from .models import (
-    GracePeriodRecord, GroupUpdateWebhook, PendingNotification, SmartGroup,
+    GracePeriodRecord, GroupUpdateWebhook, MemberAuditResult, PendingNotification,
+    SmartGroup,
 )
 
 if app_settings.discord_bot_active():
@@ -184,10 +187,28 @@ def check_user_has_main(smart_group, user, fake_run):
         return False
 
 
+@transaction.atomic
+def publish_member_audit(smart_group, started_at, results):
+    # The update locks the group until all its results are written. A slower,
+    # overlapping run cannot replace a snapshot from a newer run.
+    published = SmartGroup.objects.filter(pk=smart_group.pk).filter(
+        Q(audit_started_at__isnull=True) | Q(audit_started_at__lt=started_at)
+    ).update(audit_started_at=started_at, audit_updated_at=timezone.now())
+    if not published:
+        return
+
+    current_members = set(smart_group.group.user_set.values_list("pk", flat=True))
+    MemberAuditResult.objects.filter(group=smart_group).delete()
+    MemberAuditResult.objects.bulk_create([
+        result for result in results if result.user_id in current_members
+    ], batch_size=250)
+
+
 @shared_task
 def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=False):
     # Run Smart Group and add/remove members as required
     _task_start = time.perf_counter()
+    started_at = timezone.now()
     smart_group = SmartGroup.objects.get(id=sg_id)
     if smart_group.can_grace:
         can_grace = smart_group.can_grace
@@ -197,8 +218,9 @@ def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=
     )
 
     group = smart_group.group
-    all_users = group.user_set.all().values_list("username", flat=True)
+    all_users = group.user_set.values_list("username", flat=True)
     all_graced_members = process_grace(smart_group, all_users)
+    member_names = set(all_users)
 
     # who are we going to process?
     if smart_group.auto_group:
@@ -217,16 +239,17 @@ def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=
         "profile__main_character"
     ).distinct()
 
-    filters = smart_group.filters.all()
-    if not filters.exists():
+    filters = list(smart_group.filters.prefetch_related("filter_object"))
+    if not filters:
         logger.warning(f"'{group.name}': no filters configured, skipping user checks.")
 
     filter_timings = defaultdict(float)
+    audit_results = []
     count = 0
     added = 0
     removed = 0
     pending_removals = 0
-    for user_chunk in chunked_users(users) if filters.exists() else []:
+    for user_chunk in chunked_users(users) if filters else []:
         bulk_checks, chunk_timings = run_filter_audits(filters, user_chunk)
         for fname, duration in chunk_timings.items():
             filter_timings[fname] += duration
@@ -241,13 +264,23 @@ def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=
                 if not c.get("check", False):
                     check_pass = False
 
+            if not fake_run and (u.username in member_names or (smart_group.auto_group and check_pass)):
+                audit_results.append(MemberAuditResult(
+                    group=smart_group,
+                    user=u,
+                    checks={str(check["filter"].pk): {
+                        "check": None if check["check"] is None else bool(check["check"]),
+                        "message": "" if check["message"] is None else str(check["message"]),
+                    } for check in checks},
+                ))
+
             if check_pass:
                 if u.username in all_graced_members:
                     if not fake_run:
                         GracePeriodRecord.objects.filter(
                             user=u, group=smart_group).delete()
                 if smart_group.auto_group:
-                    if u.username not in all_users:
+                    if u.username not in member_names:
                         # Add user
                         added += 1
                         if not fake_run:
@@ -266,7 +299,7 @@ def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=
                             logger.info(message)
 
             else:
-                if u.username in all_users:
+                if u.username in member_names:
                     remove = False
                     grace = False
                     was_graced = False
@@ -322,6 +355,9 @@ def run_smart_group_update(sg_id, can_grace=False, fake_run=False, notify_after=
                                 set_failure(sg_id, u.id)
                     elif was_graced:
                         pending_removals += 1
+
+    if not fake_run:
+        publish_member_audit(smart_group, started_at, audit_results)
 
     message = "**{group_name}**: Checked {checked} Members, Approved {approved}, Added {added}, Removed {removed} (Pending Removals {pending_removal}){fake}".format(
         checked=count,

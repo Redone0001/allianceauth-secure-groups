@@ -1,5 +1,3 @@
-from collections import defaultdict
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import (
@@ -7,7 +5,8 @@ from django.contrib.auth.decorators import (
 )
 from django.contrib.auth.models import Group
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
-from django.db.models import Count, Q
+from django.core.paginator import Paginator
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -17,10 +16,12 @@ from allianceauth.groupmanagement.managers import GroupManager
 from allianceauth.groupmanagement.models import GroupRequest, RequestLog
 from allianceauth.services.hooks import get_extension_logger
 
-from .models import GracePeriodRecord, SmartFilter, SmartGroup
+from .models import GracePeriodRecord, MemberAuditResult, SmartGroup
 from .tasks import run_smart_group_update
 
 logger = get_extension_logger(__name__)
+
+AUDIT_PAGE_SIZE = 50
 
 
 
@@ -101,36 +102,37 @@ def groups_view(request):
     return render(request, "smartgroups/groups.html", context=context)
 
 
+def auditable_smart_groups(user):
+    if GroupManager.has_management_permission(user):
+        groups = GroupManager.get_all_non_internal_groups()
+    else:
+        groups = GroupManager.get_group_leaders_groups(user)
+    return SmartGroup.objects.filter(
+        group__in=groups.exclude(authgroup__internal=True), enabled=True,
+    ).select_related("group", "group__authgroup")
+
+
 @permission_required("securegroups.audit_sec_group")
 @user_passes_test(GroupManager.can_manage_groups)
 def groups_manager_checks(request, sg_id=None, filter_id=None):
-    logger.debug("groups_manager_checks called by user %s" % request.user)
-    if request.method == "POST":
-        sg = SmartGroup.objects.get(id=sg_id)
-        fltr = SmartFilter.objects.get(id=filter_id)
-        users = sg.group.user_set.all()
-        out = []
-        try:
-            _o = fltr.filter_object.audit_filter(users)
-        except Exception as e:
-            print(e)
-            _o = defaultdict(lambda: None)
+    if request.method != "POST":
+        raise Http404("Does not exist")
 
-        for u in users:
-            check = None
-            msg = ""
-            try:
-                check = _o[u.id]["check"]
-                msg = _o[u.id]["message"]
-            except Exception:
-                pass
-            out.append({"uid": u.id,
-                        "fid": filter_id,
-                        "result": check,
-                        "message": msg})
+    sg = get_object_or_404(auditable_smart_groups(request.user), pk=sg_id)
+    fltr = get_object_or_404(sg.filters.only("pk"), pk=filter_id)
+    user_ids = list(sg.group.user_set.values_list("pk", flat=True))
+    saved_results = dict(MemberAuditResult.objects.filter(
+        group=sg, user__groups=sg.group,
+    ).values_list("user_id", "checks"))
 
-        return JsonResponse(out, safe=False)
-    raise Http404("Does not exist")
+    out = []
+    for user_id in user_ids:
+        result = saved_results.get(user_id, {}).get(str(fltr.pk), {})
+        out.append({
+            "uid": user_id, "fid": filter_id,
+            "result": result.get("check"), "message": result.get("message", ""),
+        })
+    return JsonResponse(out, safe=False)
 
 
 @permission_required("securegroups.audit_sec_group")
@@ -138,24 +140,40 @@ def groups_manager_checks(request, sg_id=None, filter_id=None):
 def groups_manager_view(request, sg_id=None):
     logger.debug("groups_manager_view called by user %s" % request.user)
 
-    sg = SmartGroup.objects.get(id=sg_id)
-    users = sg.group.user_set.all()
-    graces = []
-    for gp in sg.graceperiodrecord_set.all():
-        if gp.user.id not in graces:
-            graces.append(gp.user.id)
+    sg = get_object_or_404(auditable_smart_groups(request.user), pk=sg_id)
+    filters = list(sg.filters.order_by("pk").prefetch_related("filter_object"))
+    graces = GracePeriodRecord.objects.filter(group=sg, user_id=OuterRef("pk"))
+    users = sg.group.user_set.select_related("profile__main_character").annotate(
+        pending_removal=Exists(graces),
+    ).order_by("profile__main_character__character_name", "pk")
 
-    filters = []
-    out = {}
-    for u in users:
-        out[u.id] = u.profile.main_character
-    for fltr in sg.filters.all():
-        filters.append(fltr)
+    search = request.GET.get("q", "").strip()
+    if search:
+        users = users.filter(
+            Q(username__icontains=search)
+            | Q(profile__main_character__character_name__icontains=search)
+            | Q(profile__main_character__corporation_name__icontains=search)
+            | Q(profile__main_character__alliance_name__icontains=search)
+        )
 
-    context = {"sg": sg,
-               "filters": filters,
-               "graces": graces,
-               "characters": out}
+    pending = request.GET.get("pending", "")
+    if pending in ("yes", "no"):
+        users = users.filter(pending_removal=(pending == "yes"))
+
+    page = Paginator(users, AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
+    members = list(page)
+    saved_results = dict(MemberAuditResult.objects.filter(
+        group=sg, user_id__in=[member.pk for member in members],
+    ).values_list("user_id", "checks"))
+    rows = [
+        (member, [saved_results.get(member.pk, {}).get(str(fltr.pk)) for fltr in filters])
+        for member in members
+    ]
+
+    context = {
+        "sg": sg, "filters": filters, "rows": rows, "page_obj": page,
+        "search": search, "pending": pending,
+    }
 
     return render(request, "smartgroups/audit.html", context=context)
 
@@ -165,20 +183,10 @@ def groups_manager_view(request, sg_id=None):
 def groups_manager_list(request):
     logger.debug("groups_manager_list called by user %s" % request.user)
 
-    # Get all open and closed groups
-    if GroupManager.has_management_permission(request.user):
-        # Full access
-        groups = GroupManager.get_all_non_internal_groups()
-    else:
-        # Group leader specific
-        groups = GroupManager.get_group_leaders_groups(request.user)
-
-    groups_qs = groups.exclude(authgroup__internal=True)
-
-    smart_groups_qs = SmartGroup.objects.filter(
-        group__in=groups_qs, enabled=True
-    ).select_related("group", "group__authgroup").annotate(num_members=Count('group__user', distinct=True),
-                                                           pending_rem=Count('graceperiodrecord__user', distinct=True)).order_by('group__name')
+    smart_groups_qs = auditable_smart_groups(request.user).annotate(
+        num_members=Count("group__user", distinct=True),
+        pending_rem=Count("graceperiodrecord__user", distinct=True),
+    ).order_by("group__name")
 
     context = {"sgs": smart_groups_qs}
 
@@ -223,9 +231,8 @@ def smart_group_show_check(request, group_id):
 @user_passes_test(GroupManager.can_manage_groups)
 def group_manual_refresh(request, sg_id=None):
     logger.debug("group_manual_refresh called by user %s" % request.user)
-    run_smart_group_update.apply_async(args=[sg_id], kwargs={"notify_after": True}, priority=4)
-    # think about doing notifications here
-    sg = SmartGroup.objects.get(id=sg_id)
+    sg = get_object_or_404(auditable_smart_groups(request.user), pk=sg_id)
+    run_smart_group_update.apply_async(args=[sg.pk], kwargs={"notify_after": True}, priority=4)
 
     messages.info(request, f"Added Priority job for '{sg.group.name}'")
     return redirect("securegroups:audit_list")

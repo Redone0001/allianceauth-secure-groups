@@ -7,9 +7,8 @@ app_name = 'securegroups'
 urlpatterns = [
     path('', views.groups_view, name='groups'),
     path('audit/', views.groups_manager_list, name='audit_list'),
-    re_path(r'^audit/(?P<sg_id>(\d)*)/$',
-            views.groups_manager_view, name='audit'),
-    re_path(r'^audit/(?P<sg_id>(\d)*)/(?P<filter_id>(\d)*)/$',
+    re_path(r'^audit/(?P<sg_id>\d+)/$', views.groups_manager_view, name='audit'),
+    re_path(r'^audit/(?P<sg_id>\d+)/(?P<filter_id>\d+)/$',
             views.groups_manager_checks, name='audit_check'),
 
     path('group/', include([

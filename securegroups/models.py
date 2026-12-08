@@ -473,6 +473,8 @@ class SmartGroup(models.Model):
     last_run = models.DateTimeField(null=True, blank=True, editable=False)
     last_scheduled = models.DateTimeField(null=True, blank=True, editable=False)
     last_run_timing = models.TextField(blank=True, default="", editable=False)
+    audit_started_at = models.DateTimeField(null=True, editable=False)
+    audit_updated_at = models.DateTimeField(null=True, editable=False)
 
     auto_group = models.BooleanField(default=False)
     enabled = models.BooleanField(default=True)
@@ -590,6 +592,18 @@ class SmartGroup(models.Model):
         checks = self.run_check_on_user(user)
         out = self.process_checks(checks)
         return out
+
+
+class MemberAuditResult(models.Model):
+    group = models.ForeignKey(SmartGroup, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    # One page fetches one row per member. The dictionary is keyed by SmartFilter ID.
+    checks = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["group", "user"], name="securegroups_member_audit_unique"),
+        ]
 
 
 class GracePeriodRecord(models.Model):

@@ -96,6 +96,12 @@ Not in any particular order:
 | securegroups - smart group - Can access sec group requests screen | Grants access to the secure group request screen.                                      |
 | securegroups - smart group - Can audit sec groups members         | Grants access to the secure group auditing screen, for groups the user is a leader of. |
 
+### Saved audit results
+
+Secure Group Audit shows the latest results saved by the existing group update task. It displays 50 current members per page and supports searching across the whole group. Results appear after the first completed update. The **Request Update** action on the audit overview can also queue that update.
+
+When upgrading an existing installation, run `python manage.py migrate securegroups` before restarting the Alliance Auth web and Celery services. The existing periodic task supplies the first results after the upgrade.
+
 ### Notifications
 
 - You can send a simple update log to a discord webhook
