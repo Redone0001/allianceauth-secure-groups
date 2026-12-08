@@ -100,6 +100,8 @@ Not in any particular order:
 
 Secure Group Audit shows the latest results saved by the existing group update task. It displays 50 current members per page and supports searching across the whole group. Results appear after the first completed update. The **Request Update** action on the audit overview can also queue that update.
 
+Select a smart filter's column heading to sort the matching members across all pages. Select it again to switch between failures first and passes first. Members without a result appear last in either direction.
+
 When upgrading an existing installation, run `python manage.py migrate securegroups` before restarting the Alliance Auth web and Celery services. The existing periodic task supplies the first results after the upgrade.
 
 ### Notifications

@@ -5,6 +5,35 @@
 {% block page_title %}{% translate "Secure Group Audit" %}{% endblock %}
 {% block header_nav_brand %}{% translate "Secure Group Audit" %}{% endblock %}
 
+{% block extra_css %}
+    <style>
+        #audit-table {
+            min-width: 42rem;
+        }
+
+        #audit-table th[aria-sort] {
+            box-shadow: inset 0 -2px currentColor;
+        }
+
+        #audit-table .audit-sort-link {
+            color: inherit;
+            min-height: 2rem;
+            min-width: 7rem;
+            overflow-wrap: anywhere;
+        }
+
+        @media (max-width: 575.98px) {
+            #audit-table th:first-child {
+                position: sticky;
+                inset-inline-start: 0;
+                z-index: 1;
+                min-width: 7rem;
+                background-color: var(--bs-card-bg);
+            }
+        }
+    </style>
+{% endblock %}
+
 {% block content %}
     <div class="allianceauth-secure-groups card">
         <div class="card-header">
@@ -23,11 +52,15 @@
             {% endif %}
 
             <form method="get" class="row g-2 align-items-end mb-3">
-                <div class="col-sm">
+                {% if sort_filter %}
+                    <input type="hidden" name="sort" value="{{ sort_filter.pk }}">
+                    <input type="hidden" name="direction" value="{{ sort_order }}">
+                {% endif %}
+                <div class="col-12 col-sm">
                     <label class="form-label" for="audit-search">{% translate "Search members" %}</label>
                     <input type="search" class="form-control" name="q" id="audit-search" value="{{ search }}">
                 </div>
-                <div class="col-sm-auto">
+                <div class="col col-sm-auto">
                     <label class="form-label" for="audit-pending">{% translate "Pending removal" %}</label>
                     <select class="form-select" name="pending" id="audit-pending">
                         <option value="">{% translate "All members" %}</option>
@@ -35,13 +68,29 @@
                         <option value="no"{% if pending == "no" %} selected{% endif %}>{% translate "No" %}</option>
                     </select>
                 </div>
-                <div class="col-sm-auto">
+                <div class="col-auto">
                     <button class="btn btn-primary" type="submit">{% translate "Apply filters" %}</button>
                 </div>
             </form>
 
+            {% if sort_filter %}
+                <div class="d-flex flex-wrap align-items-baseline gap-2 small mb-2">
+                    <span class="text-break">
+                        {% if sort_order == "fail" %}
+                            {% blocktranslate with name=sort_filter.filter_object.description %}{{ name }} · Failures first{% endblocktranslate %}
+                        {% else %}
+                            {% blocktranslate with name=sort_filter.filter_object.description %}{{ name }} · Passes first{% endblocktranslate %}
+                        {% endif %}
+                    </span>
+                    <a class="text-reset" href="{{ request.path }}{% querystring sort=None direction=None page=None %}">{% translate "Clear sort" %}</a>
+                </div>
+            {% endif %}
+
             {% if rows %}
-                <div class="table-responsive">
+                {% if filters %}
+                    <p class="d-sm-none small text-body-secondary mb-2">{% translate "Scroll across to see and sort filter results." %}</p>
+                {% endif %}
+                <div class="table-responsive" role="region" aria-label="{% translate 'Audit results' %}" tabindex="0">
                     <table class="table table-striped table-hover align-middle" id="audit-table">
                         <thead>
                             <tr>
@@ -49,7 +98,20 @@
                                 <th scope="col">{% translate "Organization" %}</th>
                                 <th scope="col">{% translate "Pending removal" %}</th>
                                 {% for filter in filters %}
-                                    <th scope="col">{{ filter.filter_object.description }}</th>
+                                    {% if filter == sort_filter and sort_order == "fail" %}
+                                        {% querystring sort=filter.pk direction="pass" page=None as sort_url %}
+                                        {% translate "Sort with passes first" as sort_label %}
+                                    {% else %}
+                                        {% querystring sort=filter.pk direction="fail" page=None as sort_url %}
+                                        {% translate "Sort with failures first" as sort_label %}
+                                    {% endif %}
+                                    <th scope="col"{% if filter == sort_filter %} aria-sort="{% if sort_order == 'fail' %}ascending{% else %}descending{% endif %}"{% endif %}>
+                                        <a href="{{ sort_url }}" class="audit-sort-link d-inline-flex align-items-center gap-2 link-offset-2 link-underline-opacity-0 link-underline-opacity-100-hover">
+                                            <span>{{ filter.filter_object.description }}</span>
+                                            <i class="fa-solid {% if filter == sort_filter %}{% if sort_order == 'fail' %}fa-arrow-up{% else %}fa-arrow-down{% endif %}{% else %}fa-sort{% endif %}" aria-hidden="true"></i>
+                                            <span class="visually-hidden">{{ sort_label }}</span>
+                                        </a>
+                                    </th>
                                 {% endfor %}
                                 <th scope="col" class="text-end">{% translate "Actions" %}</th>
                             </tr>
@@ -76,7 +138,7 @@
                                         </td>
                                         <td>
                                             {% if member.pending_removal %}
-                                                <span class="badge text-bg-warning">{% translate "Yes" %}</span>
+                                                <span class="badge bg-warning-subtle text-warning-emphasis">{% translate "Yes" %}</span>
                                             {% else %}
                                                 {% translate "No" %}
                                             {% endif %}
@@ -84,11 +146,11 @@
                                         {% for result in checks %}
                                             <td>
                                                 {% if result.check == True %}
-                                                    <span class="badge text-bg-success" title="{{ result.message }}">{% translate "Pass" %}</span>
+                                                    <span class="badge bg-success-subtle text-success-emphasis" title="{{ result.message }}">{% translate "Pass" %}</span>
                                                 {% elif result.check == False %}
-                                                    <span class="badge text-bg-danger" title="{{ result.message }}">{% translate "Fail" %}</span>
+                                                    <span class="badge bg-danger-subtle text-danger-emphasis" title="{{ result.message }}">{% translate "Fail" %}</span>
                                                 {% else %}
-                                                    <span class="badge text-bg-secondary" title="{{ result.message }}">{% translate "Not checked" %}</span>
+                                                    <span class="badge bg-secondary-subtle text-secondary-emphasis" title="{{ result.message }}">{% translate "Not checked" %}</span>
                                                 {% endif %}
                                             </td>
                                         {% endfor %}
@@ -116,13 +178,13 @@
                         {% translate "Audit pages" as pagination_label %}
                         <nav aria-label="{{ pagination_label }}" class="d-flex align-items-center gap-2">
                             {% if page_obj.has_previous %}
-                                <a class="btn btn-outline-secondary btn-sm" href="{% querystring page=page_obj.previous_page_number %}">
+                                <a class="btn btn-link btn-sm text-reset" href="{% querystring page=page_obj.previous_page_number %}">
                                     {% translate "Previous" %}
                                 </a>
                             {% endif %}
                             {% blocktranslate with current=page_obj.number total=page_obj.paginator.num_pages %}Page {{ current }} of {{ total }}{% endblocktranslate %}
                             {% if page_obj.has_next %}
-                                <a class="btn btn-outline-secondary btn-sm" href="{% querystring page=page_obj.next_page_number %}">
+                                <a class="btn btn-link btn-sm text-reset" href="{% querystring page=page_obj.next_page_number %}">
                                     {% translate "Next" %}
                                 </a>
                             {% endif %}

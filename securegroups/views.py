@@ -6,7 +6,8 @@ from django.contrib.auth.decorators import (
 from django.contrib.auth.models import Group
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Case, CharField, Count, Exists, Func, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Cast, Coalesce
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -22,6 +23,20 @@ from .tasks import run_smart_group_update
 logger = get_extension_logger(__name__)
 
 AUDIT_PAGE_SIZE = 50
+
+
+class AuditCheckValue(Func):
+    function = "JSON_EXTRACT"
+    output_field = CharField()
+
+    def __init__(self, filter_id):
+        self.filter_key = str(filter_id)
+        # A quoted numeric key addresses an object property, rather than an array position.
+        super().__init__("checks", Value(f'$."{self.filter_key}".check'))
+
+    def as_postgresql(self, compiler, connection, **extra_context):
+        checks_sql, params = compiler.compile(self.get_source_expressions()[0])
+        return f"JSONB_EXTRACT_PATH_TEXT({checks_sql}, %s, %s)", (*params, self.filter_key, "check")
 
 
 
@@ -145,7 +160,7 @@ def groups_manager_view(request, sg_id=None):
     graces = GracePeriodRecord.objects.filter(group=sg, user_id=OuterRef("pk"))
     users = sg.group.user_set.select_related("profile__main_character").annotate(
         pending_removal=Exists(graces),
-    ).order_by("profile__main_character__character_name", "pk")
+    )
 
     search = request.GET.get("q", "").strip()
     if search:
@@ -160,7 +175,25 @@ def groups_manager_view(request, sg_id=None):
     if pending in ("yes", "no"):
         users = users.filter(pending_removal=(pending == "yes"))
 
-    page = Paginator(users, AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
+    requested_sort = request.GET.get("sort")
+    sort_filter = next((fltr for fltr in filters if str(fltr.pk) == requested_sort), None)
+    sort_order = "pass" if request.GET.get("direction") == "pass" else "fail"
+    ordering = ("profile__main_character__character_name", "pk")
+    if sort_filter:
+        first, second = (0, 1) if sort_order == "fail" else (1, 0)
+        rank = Case(
+            When(check_value__in=("false", "0"), then=Value(first)),
+            When(check_value__in=("true", "1"), then=Value(second)),
+            default=Value(2),
+        )
+        saved_rank = MemberAuditResult.objects.filter(group=sg, user_id=OuterRef("pk")).alias(
+            check_value=Cast(AuditCheckValue(sort_filter.pk), CharField()),
+        ).annotate(rank=rank).values("rank")
+        # Missing results and explicit nulls stay last in either direction.
+        users = users.alias(audit_rank=Coalesce(Subquery(saved_rank), Value(2)))
+        ordering = ("audit_rank", *ordering)
+
+    page = Paginator(users.order_by(*ordering), AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
     members = list(page)
     saved_results = dict(MemberAuditResult.objects.filter(
         group=sg, user_id__in=[member.pk for member in members],
@@ -173,6 +206,7 @@ def groups_manager_view(request, sg_id=None):
     context = {
         "sg": sg, "filters": filters, "rows": rows, "page_obj": page,
         "search": search, "pending": pending,
+        "sort_filter": sort_filter, "sort_order": sort_order,
     }
 
     return render(request, "smartgroups/audit.html", context=context)

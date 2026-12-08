@@ -10,7 +10,7 @@ from django.utils import timezone
 from allianceauth.eveonline.models import EveCorporationInfo
 from allianceauth.tests.auth_utils import AuthUtils
 
-from ..models import AltCorpFilter, GracePeriodRecord, MemberAuditResult, SmartFilter, SmartGroup
+from ..models import AltCorpFilter, GracePeriodRecord, MemberAuditResult, SmartFilter, SmartGroup, UserInGroupFilter
 from ..tasks import publish_member_audit, run_smart_group_update
 
 
@@ -128,6 +128,50 @@ class SavedAuditTests(TestCase):
         )
         self.assertContains(self.client.get(self.url, {"pending": "yes"}), "Test Main")
         self.assertNotContains(self.client.get(self.url, {"pending": "no"}), "Test Main")
+
+    def test_smart_filter_sort_orders_all_pages_and_keeps_unknown_results_last(self):
+        User.objects.bulk_create([User(username=f"pilot-{number:02d}") for number in range(52)])
+        user_ids = list(User.objects.filter(username__startswith="pilot-").order_by("username").values_list("pk", flat=True))
+        User.groups.through.objects.bulk_create([
+            User.groups.through(user_id=user_id, group_id=self.group.pk) for user_id in user_ids
+        ])
+        other_filter = UserInGroupFilter.objects.create(name="Group check", description="Required group")
+        other_binding = SmartFilter.objects.get(content_type__model="useringroupfilter", object_id=other_filter.pk)
+        self.smart_group.filters.add(other_binding)
+        failed = self.result(False, "Must be reviewed")
+        failed.checks[str(other_binding.pk)] = {"check": True, "message": "Member of required group"}
+        publish_member_audit(self.smart_group, timezone.now(), [failed] + [
+            MemberAuditResult(group=self.smart_group, user_id=user_id, checks={
+                str(self.binding.pk): {"check": True if index < 50 else None, "message": ""},
+                str(other_binding.pk): {"check": False, "message": ""},
+            }) for index, user_id in enumerate(user_ids[:-1])
+        ])
+
+        with patch.object(AltCorpFilter, "audit_filter", side_effect=AssertionError) as audit:
+            failures = self.client.get(self.url, {"sort": self.binding.pk})
+            passes = self.client.get(self.url, {"sort": self.binding.pk, "direction": "pass"})
+            last_page = self.client.get(self.url, {"sort": self.binding.pk, "page": 2})
+            other = self.client.get(self.url, {"sort": other_binding.pk})
+            audit.assert_not_called()
+
+        self.assertEqual(failures.context["rows"][0][0], self.member)
+        self.assertContains(failures, 'aria-sort="ascending"')
+        self.assertContains(failures, f"sort={self.binding.pk}&amp;direction=pass")
+        self.assertNotIn(self.member, [member for member, _ in passes.context["rows"]])
+        self.assertContains(passes, 'aria-sort="descending"')
+        self.assertEqual([member.pk for member, _ in last_page.context["rows"]], user_ids[-3:])
+        self.assertNotIn(self.member, [member for member, _ in other.context["rows"]])
+
+    def test_sort_preserves_search_and_pending_filter_and_rejects_an_unattached_filter(self):
+        response = self.client.get(self.url, {
+            "q": "Test", "pending": "no", "page": 2, "sort": self.binding.pk, "direction": "pass",
+        })
+        self.assertContains(response, f'href="?q=Test&amp;pending=no&amp;sort={self.binding.pk}&amp;direction=fail"')
+        self.assertContains(response, f'href="{self.url}?q=Test&amp;pending=no"')
+
+        response = self.client.get(self.url, {"sort": self.binding.pk + 100})
+        self.assertIsNone(response.context["sort_filter"])
+        self.assertNotContains(response, "aria-sort=")
 
     def test_newer_results_survive_an_older_or_failed_run(self):
         started_at = timezone.now()
