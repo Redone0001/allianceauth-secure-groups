@@ -6,8 +6,8 @@ from django.contrib.auth.decorators import (
 from django.contrib.auth.models import Group
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Case, CharField, Count, Exists, Func, OuterRef, Q, Subquery, Value, When
-from django.db.models.functions import Cast, Coalesce
+from django.db.models import Case, CharField, Count, Exists, F, Func, OrderBy, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -150,6 +150,79 @@ def groups_manager_checks(request, sg_id=None, filter_id=None):
     return JsonResponse(out, safe=False)
 
 
+def audit_sort_columns(filters, requested_key, requested_direction):
+    alphabetic = (("asc", _("A to Z"), "ascending"), ("desc", _("Z to A"), "descending"))
+    pending = (("yes", _("Yes first"), "descending"), ("no", _("No first"), "ascending"))
+    results = (("fail", _("Failures first"), "ascending"), ("pass", _("Passes first"), "descending"))
+    options = {
+        "user": (_("User"), alphabetic),
+        "organization": (_("Organization"), alphabetic),
+        "pending": (_("Pending removal"), pending),
+    }
+    options.update({
+        str(fltr.pk): (getattr(fltr.filter_object, "description", None) or _("Smart filter"), results)
+        for fltr in filters
+    })
+
+    explicit = requested_key in options
+    active_key = requested_key if explicit else "user"
+    active_label, (first, second) = options[active_key]
+    if explicit and requested_direction == second[0]:
+        current, alternative = second, first
+    else:
+        current, alternative = first, second
+
+    active_sort = {
+        "key": active_key, "label": active_label, "direction": current[0],
+        "summary": current[1], "explicit": explicit,
+    }
+    columns = []
+    for key, (label, (default, _alternative)) in options.items():
+        active = key == active_key
+        next_sort = alternative if active else default
+        columns.append({
+            "key": key, "label": label, "aria_sort": current[2] if active else "",
+            "next_direction": next_sort[0], "next_label": next_sort[1],
+        })
+    return columns, active_sort
+
+
+def order_audit_members(users, smart_group, sort):
+    key, direction = sort["key"], sort["direction"]
+    users = users.alias(audit_name=Lower(Coalesce(
+        NullIf("profile__main_character__character_name", Value("")), "username",
+    )))
+    by_name = ("audit_name", "pk")
+
+    if key == "user":
+        return users.order_by("-audit_name" if direction == "desc" else "audit_name", "pk")
+    if key == "organization":
+        users = users.alias(
+            audit_corporation=Lower(NullIf("profile__main_character__corporation_name", Value(""))),
+            audit_alliance=Lower(NullIf("profile__main_character__alliance_name", Value(""))),
+        )
+        descending = direction == "desc"
+        return users.order_by(
+            OrderBy(F("audit_corporation"), descending=descending, nulls_last=True),
+            OrderBy(F("audit_alliance"), descending=descending, nulls_last=True),
+            *by_name,
+        )
+    if key == "pending":
+        return users.order_by("-pending_removal" if direction == "yes" else "pending_removal", *by_name)
+
+    first, second = (0, 1) if direction == "fail" else (1, 0)
+    rank = Case(
+        When(check_value__in=("false", "0"), then=Value(first)),
+        When(check_value__in=("true", "1"), then=Value(second)),
+        default=Value(2),
+    )
+    saved_rank = MemberAuditResult.objects.filter(group=smart_group, user_id=OuterRef("pk")).alias(
+        check_value=Cast(AuditCheckValue(key), CharField()),
+    ).annotate(rank=rank).values("rank")
+    # Missing results and explicit nulls stay last in either direction.
+    return users.alias(audit_rank=Coalesce(Subquery(saved_rank), Value(2))).order_by("audit_rank", *by_name)
+
+
 @permission_required("securegroups.audit_sec_group")
 @user_passes_test(GroupManager.can_manage_groups)
 def groups_manager_view(request, sg_id=None):
@@ -175,25 +248,9 @@ def groups_manager_view(request, sg_id=None):
     if pending in ("yes", "no"):
         users = users.filter(pending_removal=(pending == "yes"))
 
-    requested_sort = request.GET.get("sort")
-    sort_filter = next((fltr for fltr in filters if str(fltr.pk) == requested_sort), None)
-    sort_order = "pass" if request.GET.get("direction") == "pass" else "fail"
-    ordering = ("profile__main_character__character_name", "pk")
-    if sort_filter:
-        first, second = (0, 1) if sort_order == "fail" else (1, 0)
-        rank = Case(
-            When(check_value__in=("false", "0"), then=Value(first)),
-            When(check_value__in=("true", "1"), then=Value(second)),
-            default=Value(2),
-        )
-        saved_rank = MemberAuditResult.objects.filter(group=sg, user_id=OuterRef("pk")).alias(
-            check_value=Cast(AuditCheckValue(sort_filter.pk), CharField()),
-        ).annotate(rank=rank).values("rank")
-        # Missing results and explicit nulls stay last in either direction.
-        users = users.alias(audit_rank=Coalesce(Subquery(saved_rank), Value(2)))
-        ordering = ("audit_rank", *ordering)
-
-    page = Paginator(users.order_by(*ordering), AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
+    columns, active_sort = audit_sort_columns(filters, request.GET.get("sort"), request.GET.get("direction"))
+    users = order_audit_members(users, sg, active_sort)
+    page = Paginator(users, AUDIT_PAGE_SIZE).get_page(request.GET.get("page"))
     members = list(page)
     saved_results = dict(MemberAuditResult.objects.filter(
         group=sg, user_id__in=[member.pk for member in members],
@@ -206,7 +263,7 @@ def groups_manager_view(request, sg_id=None):
     context = {
         "sg": sg, "filters": filters, "rows": rows, "page_obj": page,
         "search": search, "pending": pending,
-        "sort_filter": sort_filter, "sort_order": sort_order,
+        "columns": columns, "active_sort": active_sort,
     }
 
     return render(request, "smartgroups/audit.html", context=context)

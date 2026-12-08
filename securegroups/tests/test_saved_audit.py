@@ -170,8 +170,62 @@ class SavedAuditTests(TestCase):
         self.assertContains(response, f'href="{self.url}?q=Test&amp;pending=no"')
 
         response = self.client.get(self.url, {"sort": self.binding.pk + 100})
-        self.assertIsNone(response.context["sort_filter"])
-        self.assertNotContains(response, "aria-sort=")
+        self.assertFalse(response.context["active_sort"]["explicit"])
+        self.assertContains(response, 'data-sort-key="user" aria-sort="ascending"')
+
+    def test_user_and_organization_sort_use_the_displayed_names(self):
+        alpha = AuthUtils.create_user("zz-account")
+        zulu = AuthUtils.create_user("aaa-account")
+        beta = AuthUtils.create_user("mm-account")
+        no_main = AuthUtils.create_user("apple-account")
+        AuthUtils.add_main_character_2(
+            alpha, "alpha Pilot", 9101, corp_id=10, corp_name="Test Corp",
+            alliance_id=1, alliance_name="Zulu Alliance",
+        )
+        AuthUtils.add_main_character_2(
+            zulu, "Zulu Pilot", 9102, corp_id=10, corp_name="Test Corp",
+            alliance_id=2, alliance_name="Alpha Alliance",
+        )
+        AuthUtils.add_main_character_2(beta, "Beta Pilot", 9103, corp_id=12, corp_name="Harbor Corp")
+        User.groups.through.objects.bulk_create([
+            User.groups.through(user=member, group=self.group) for member in (alpha, zulu, beta, no_main)
+        ])
+
+        cases = (
+            ({}, [alpha, no_main, beta, self.member, zulu]),
+            ({"sort": "user", "direction": "desc"}, [zulu, self.member, beta, no_main, alpha]),
+            ({"sort": "organization"}, [beta, zulu, alpha, self.member, no_main]),
+            ({"sort": "organization", "direction": "desc"}, [alpha, zulu, self.member, beta, no_main]),
+        )
+        for params, expected in cases:
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+                self.assertEqual([member for member, _ in response.context["rows"]], expected)
+
+    def test_pending_removal_sort_prioritizes_grace_records_across_pages(self):
+        names = [User(username=f"audit-pilot-{number:02d}") for number in range(50)]
+        User.objects.bulk_create(names)
+        user_ids = User.objects.filter(username__startswith="audit-pilot-").values_list("pk", flat=True)
+        User.groups.through.objects.bulk_create([
+            User.groups.through(user_id=user_id, group_id=self.group.pk) for user_id in user_ids
+        ])
+        GracePeriodRecord.objects.create(
+            group=self.smart_group, user=self.member, grace_filter=self.binding,
+            expires=timezone.now() + timedelta(days=1),
+        )
+
+        response = self.client.get(self.url, {"q": "audit", "sort": "pending"})
+        self.assertEqual(response.context["rows"][0][0], self.member)
+        self.assertContains(response, 'data-sort-key="pending" aria-sort="descending"')
+        self.assertContains(response, '?q=audit&amp;sort=pending&amp;direction=no')
+        self.assertContains(response, '?q=audit&amp;sort=pending&amp;page=2')
+
+        response = self.client.get(self.url, {"q": "audit", "sort": "pending", "direction": "no", "page": 2})
+        self.assertEqual([member for member, _ in response.context["rows"]], [self.member])
+        self.assertContains(response, 'data-sort-key="pending" aria-sort="ascending"')
+
+        response = self.client.get(self.url, {"pending": "yes", "sort": "pending", "direction": "no"})
+        self.assertEqual([member for member, _ in response.context["rows"]], [self.member])
 
     def test_newer_results_survive_an_older_or_failed_run(self):
         started_at = timezone.now()
