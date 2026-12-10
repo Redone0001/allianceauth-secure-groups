@@ -1,0 +1,62 @@
+<style>
+    .allianceauth-secure-groups .audit-table {
+        min-width: 40rem;
+    }
+
+    .allianceauth-secure-groups #audit-table {
+        min-width: 42rem;
+    }
+
+    .allianceauth-secure-groups #groupsTable .audit-group-description {
+        min-width: 13rem;
+    }
+
+    .allianceauth-secure-groups .audit-table th[aria-sort] {
+        box-shadow: inset 0 -2px currentColor;
+    }
+
+    .allianceauth-secure-groups .audit-sort-link {
+        color: inherit;
+        min-height: 2rem;
+        min-width: 7rem;
+        overflow-wrap: anywhere;
+        text-decoration: none;
+    }
+
+    .allianceauth-secure-groups .audit-sort-link:hover,
+    .allianceauth-secure-groups .audit-sort-link:focus-visible {
+        text-decoration: underline;
+        text-underline-offset: .2em;
+    }
+
+    .allianceauth-secure-groups .audit-filters {
+        background-color: var(--bs-card-cap-bg);
+        border: 1px solid var(--bs-border-color);
+        border-color: color-mix(in srgb, currentColor 25%, transparent);
+    }
+
+    .allianceauth-secure-groups .audit-kick {
+        --bs-btn-color: var(--bs-danger-text-emphasis);
+        --bs-btn-bg: var(--bs-danger-bg-subtle);
+        --bs-btn-border-color: var(--bs-danger-border-subtle);
+        --bs-btn-hover-color: var(--bs-danger-text-emphasis);
+        --bs-btn-hover-bg: var(--bs-danger-bg-subtle);
+        --bs-btn-hover-border-color: var(--bs-danger-text-emphasis);
+    }
+
+    .allianceauth-secure-groups .audit-sort-link:focus-visible,
+    .allianceauth-secure-groups .audit-kick:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+    }
+
+    @media (max-width: 575.98px) {
+        .allianceauth-secure-groups .audit-table th:first-child {
+            position: sticky;
+            inset-inline-start: 0;
+            z-index: 1;
+            min-width: 7rem;
+            background-color: var(--bs-card-bg);
+        }
+    }
+</style>

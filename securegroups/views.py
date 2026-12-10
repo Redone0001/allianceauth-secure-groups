@@ -295,6 +295,10 @@ def groups_manager_view(request, sg_id=None):
         "search": search, "pending": pending,
         "columns": columns, "active_sort": active_sort,
         "result_controls": result_controls, "result_labels": AUDIT_RESULT_LABELS,
+        "active_filter_count": (
+            int(bool(search)) + int(pending in ("yes", "no"))
+            + sum(bool(control["selected"]) for control in result_controls)
+        ),
     }
 
     return render(request, "smartgroups/audit.html", context=context)

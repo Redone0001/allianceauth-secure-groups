@@ -1,93 +1,82 @@
 {% extends "allianceauth/base-bs5.html" %}
 
-{% load static %}
 {% load i18n %}
 
-{% block page_title %}{% translate "Secure Group Audit" %}{% endblock page_title %}
-
+{% block page_title %}{% translate "Secure Group Audit" %}{% endblock %}
 {% block header_nav_brand %}{% translate "Secure Group Audit" %}{% endblock %}
 
+{% block extra_css %}
+    {% include "smartgroups/audit_styles.html" %}
+{% endblock %}
+
 {% block content %}
-    <div class="allianceauth-secure-groups">
-        <div class="card card-default">
-            <div class="card-header mb-0">
-                <div class="card-title">{% translate "Secure Groups" %}</div>
-            </div>
+    <div class="allianceauth-secure-groups card">
+        <div class="card-header">
+            <h1 class="h5 mb-0">{% translate "Secure Groups" %}</h1>
+        </div>
 
-            <div class="card-body">
-                {% if sgs %}
-                    <div class="table-responsive">
-                        <table class="table table-striped table-hover" id="groupsTable">
-                            <thead>
+        <div class="card-body">
+            {% if sgs %}
+                <p class="d-lg-none small text-body-secondary mb-2">{% translate "Scroll across to see more columns." %}</p>
+                <div class="table-responsive" role="region" aria-label="{% translate 'Secure Groups' %}" tabindex="0">
+                    <table class="table table-striped table-hover align-middle audit-table mb-0" id="groupsTable">
+                        <thead>
+                            <tr>
+                                <th scope="col">{% translate "Name" %}</th>
+                                <th scope="col" class="audit-group-description">{% translate "Description" %}</th>
+                                <th scope="col">{% translate "Status" %}</th>
+                                <th scope="col" class="text-center">{% translate "Members" %}</th>
+                                <th scope="col" class="text-center">{% translate "Pending removal" %}</th>
+                                <th scope="col" class="text-end">{% translate "Actions" %}</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {% for sg in sgs %}
                                 <tr>
-                                    <th>{% translate "Name" %}</th>
-                                    <th>{% translate "Description" %}</th>
-                                    <th>{% translate "Status" %}</th>
-                                    <th>{% translate "Member Count" %}</th>
-                                    <th>{% translate "Pending Removal" %}</th>
-                                    <th></th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-                                {% for sg in sgs %}
-                                    <tr>
-                                        <td>
-                                            {{ sg.group.name }}
-                                        </td>
-
-                                        <td>
-                                            {% if sg.group.authgroup.description %}
-                                                {{ sg.group.authgroup.description|linebreaks|urlize }}
-                                            {% endif %}
-
-                                            {% if sg.description %}
-                                                {{ sg.description|linebreaks|urlize }}
-                                            {% endif %}
-                                        </td>
-
-                                        <td>
-                                            {% if sg.auto_group %}
-                                                <span class="label label-default">{% trans "Auto Group" %}</span>
-                                            {% elif sg.group.authgroup.open %}
-                                                <span class="label label-success">{% trans "Open" %}</span>
-                                            {% else %}
-                                                <span class="label label-default">{% trans "Requestable" %}</span>
-                                            {% endif %}
-                                        </td>
-
-                                        <td class="text-end">
-                                            {{ sg.num_members }}
-                                        </td>
-
-                                        <td class="text-end">
+                                    <th scope="row">
+                                        <a href="{% url 'securegroups:audit' sg.id %}" class="text-reset link-offset-2"
+                                           title="{% translate 'Audit Members' %}">{{ sg.group.name }}</a>
+                                    </th>
+                                    <td class="text-break">
+                                        {% if sg.group.authgroup.description %}
+                                            <div>{{ sg.group.authgroup.description|urlize|linebreaksbr }}</div>
+                                        {% endif %}
+                                        {% if sg.description %}
+                                            <div>{{ sg.description|urlize|linebreaksbr }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if sg.auto_group %}
+                                            <span class="badge bg-info-subtle text-info-emphasis">{% translate "Auto Group" %}</span>
+                                        {% elif sg.group.authgroup.open %}
+                                            <span class="badge bg-success-subtle text-success-emphasis">{% translate "Open" %}</span>
+                                        {% else %}
+                                            <span class="badge bg-secondary-subtle text-secondary-emphasis">{% translate "Requestable" %}</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center">{{ sg.num_members }}</td>
+                                    <td class="text-center">
+                                        {% if sg.pending_rem %}
+                                            <span class="badge bg-warning-subtle text-warning-emphasis">{{ sg.pending_rem }}</span>
+                                        {% else %}
                                             {{ sg.pending_rem }}
-                                        </td>
-
-                                        <td class="text-end">
-                                            <a href="{% url 'securegroups:audit' sg.id %}" class="btn btn-sm btn-primary" title="{% translate "Audit Members" %}">
-                                                <i class="fa-solid fa-eye"></i>
-                                            </a>
-
-                                            <a href="{% url 'securegroups:update_group' sg.id %}" class="btn btn-sm btn-primary" title="{% translate "Request Update" %}">
-                                                <i class="fa-solid fa-rotate"></i>
-                                            </a>
-                                        </td>
-
-                                    </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                {% else %}
-                    <div class="alert alert-warning text-center">
-                        {% translate "No groups to list." %}
-                    </div>
-                {% endif %}
-            </div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-end">
+                                        <a href="{% url 'securegroups:update_group' sg.id %}" class="btn btn-sm btn-primary text-nowrap">
+                                            <i class="fa-solid fa-rotate me-1" aria-hidden="true"></i>
+                                            {% translate "Request Update" %}
+                                        </a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="border rounded p-3 mb-0 text-center">{% translate "No groups to list." %}</p>
+            {% endif %}
         </div>
     </div>
-{% endblock content %}
-
-{% block extra_javascript %}
 {% endblock %}

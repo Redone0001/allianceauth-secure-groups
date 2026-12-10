@@ -6,83 +6,77 @@
 {% block header_nav_brand %}{% translate "Secure Group Audit" %}{% endblock %}
 
 {% block extra_css %}
-    <style>
-        #audit-table {
-            min-width: 42rem;
-        }
-
-        #audit-table th[aria-sort] {
-            box-shadow: inset 0 -2px currentColor;
-        }
-
-        #audit-table .audit-sort-link {
-            color: inherit;
-            min-height: 2rem;
-            min-width: 7rem;
-            overflow-wrap: anywhere;
-        }
-
-        @media (max-width: 575.98px) {
-            #audit-table th:first-child {
-                position: sticky;
-                inset-inline-start: 0;
-                z-index: 1;
-                min-width: 7rem;
-                background-color: var(--bs-card-bg);
-            }
-        }
-    </style>
+    {% include "smartgroups/audit_styles.html" %}
 {% endblock %}
 
 {% block content %}
     <div class="allianceauth-secure-groups card">
-        <div class="card-header">
-            <h1 class="h5 mb-0">{{ sg.group.name }}</h1>
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-baseline gap-2">
+            <div>
+                <h1 class="h5 mb-0">{{ sg.group.name }}</h1>
+                {% if sg.audit_updated_at %}
+                    <p class="small mt-1 mb-0">
+                        {% blocktranslate with updated=sg.audit_updated_at %}Results updated {{ updated }}{% endblocktranslate %}
+                    </p>
+                {% endif %}
+            </div>
+            <a class="small text-reset link-offset-2" href="{% url 'securegroups:audit_list' %}">{% translate "All secure groups" %}</a>
         </div>
 
         <div class="card-body">
-            {% if sg.audit_updated_at %}
-                <p class="text-body-secondary">
-                    {% blocktranslate with updated=sg.audit_updated_at %}Results updated {{ updated }}{% endblocktranslate %}
-                </p>
-            {% elif filters %}
+            {% if filters and not sg.audit_updated_at %}
                 <p class="alert alert-info">
                     {% translate "Results will appear after the next Secure Group update." %}
                 </p>
             {% endif %}
 
-            <form method="get" class="row g-2 align-items-end mb-3">
-                {% if active_sort.explicit %}
-                    <input type="hidden" name="sort" value="{{ active_sort.key }}">
-                    <input type="hidden" name="direction" value="{{ active_sort.direction }}">
-                {% endif %}
-                <div class="col-12 col-lg">
-                    <label class="form-label" for="audit-search">{% translate "Search members" %}</label>
-                    <input type="search" class="form-control" name="q" id="audit-search" value="{{ search }}">
-                </div>
-                <div class="col-6 col-sm-auto">
-                    <label class="form-label" for="audit-pending">{% translate "Pending removal" %}</label>
-                    <select class="form-select" name="pending" id="audit-pending">
-                        <option value="">{% translate "All members" %}</option>
-                        <option value="yes"{% if pending == "yes" %} selected{% endif %}>{% translate "Yes" %}</option>
-                        <option value="no"{% if pending == "no" %} selected{% endif %}>{% translate "No" %}</option>
-                    </select>
-                </div>
-                {% for control in result_controls %}
-                    <div class="col-6 col-sm-auto">
-                        <label class="form-label text-break" for="audit-{{ control.name }}">{{ control.label }}</label>
-                        <select class="form-select" name="{{ control.name }}" id="audit-{{ control.name }}">
-                            <option value="">{% translate "All results" %}</option>
-                            {% for value, label in result_labels.items %}
-                                <option value="{{ value }}"{% if control.selected == value %} selected{% endif %}>{{ label }}</option>
-                            {% endfor %}
-                        </select>
+            <details class="audit-filters rounded mb-3"{% if not request.is_mobile_device %} open{% endif %}>
+                <summary class="px-3 py-2 fw-semibold">
+                    {% translate "Filters" %}
+                    {% if active_filter_count %}
+                        <span class="badge bg-secondary-subtle text-secondary-emphasis ms-1">
+                            {% blocktranslate with count=active_filter_count %}{{ count }} active{% endblocktranslate %}
+                        </span>
+                    {% endif %}
+                </summary>
+                <form method="get" class="px-3 pt-1 pb-3" aria-label="{% translate 'Audit filters' %}">
+                    {% if active_sort.explicit %}
+                        <input type="hidden" name="sort" value="{{ active_sort.key }}">
+                        <input type="hidden" name="direction" value="{{ active_sort.direction }}">
+                    {% endif %}
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-lg">
+                            <label class="form-label small fw-semibold mb-1" for="audit-search">{% translate "Search members" %}</label>
+                            <input type="search" class="form-control" name="q" id="audit-search" value="{{ search }}">
+                        </div>
+                        <div class="col-6 col-sm-auto">
+                            <label class="form-label small fw-semibold mb-1" for="audit-pending">{% translate "Pending removal" %}</label>
+                            <select class="form-select" name="pending" id="audit-pending">
+                                <option value="">{% translate "All members" %}</option>
+                                <option value="yes"{% if pending == "yes" %} selected{% endif %}>{% translate "Yes" %}</option>
+                                <option value="no"{% if pending == "no" %} selected{% endif %}>{% translate "No" %}</option>
+                            </select>
+                        </div>
+                        {% for control in result_controls %}
+                            <div class="col-6 col-sm-auto">
+                                <label class="form-label small fw-semibold mb-1 text-break" for="audit-{{ control.name }}">{{ control.label }}</label>
+                                <select class="form-select" name="{{ control.name }}" id="audit-{{ control.name }}">
+                                    <option value="">{% translate "All results" %}</option>
+                                    {% for value, label in result_labels.items %}
+                                        <option value="{{ value }}"{% if control.selected == value %} selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        {% endfor %}
                     </div>
-                {% endfor %}
-                <div class="col-auto">
-                    <button class="btn btn-primary" type="submit">{% translate "Apply filters" %}</button>
-                </div>
-            </form>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                        <button class="btn btn-primary" type="submit">{% translate "Apply filters" %}</button>
+                        {% if active_filter_count %}
+                            <a class="btn btn-link text-reset" href="{{ request.path }}{% if active_sort.explicit %}?sort={{ active_sort.key }}&amp;direction={{ active_sort.direction }}{% endif %}">{% translate "Clear filters" %}</a>
+                        {% endif %}
+                    </div>
+                </form>
+            </details>
 
             {% if active_sort.explicit %}
                 <div class="d-flex flex-wrap align-items-baseline gap-2 small mb-2">
@@ -94,22 +88,22 @@
             {% endif %}
 
             {% if rows %}
-                <p class="d-sm-none small text-body-secondary mb-2">{% translate "Scroll across to see and sort more columns." %}</p>
+                <p class="d-lg-none small text-body-secondary mb-2">{% translate "Scroll across to see and sort more columns." %}</p>
                 <div class="table-responsive" role="region" aria-label="{% translate 'Audit results' %}" tabindex="0">
-                    <table class="table table-striped table-hover align-middle" id="audit-table">
+                    <table class="table table-striped table-hover align-middle audit-table" id="audit-table">
                         <thead>
                             <tr>
                                 {% for column in columns %}
-                                    <th scope="col" data-sort-key="{{ column.key }}"{% if column.aria_sort %} aria-sort="{{ column.aria_sort }}"{% endif %}>
+                                    <th scope="col"{% if column.key != 'user' and column.key != 'organization' %} class="text-center"{% endif %} data-sort-key="{{ column.key }}"{% if column.aria_sort %} aria-sort="{{ column.aria_sort }}"{% endif %}>
                                         <a href="{% querystring sort=column.key direction=column.next_direction page=None %}"
-                                           class="audit-sort-link d-inline-flex align-items-center gap-2 link-offset-2 link-underline-opacity-0 link-underline-opacity-100-hover">
+                                           class="audit-sort-link d-inline-flex align-items-center gap-2{% if column.key != 'user' and column.key != 'organization' %} justify-content-center{% endif %}">
                                             <span>{{ column.label }}</span>
                                             {% if column.aria_sort == "ascending" %}
-                                                <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                                                <i class="fa-solid fa-fw fa-arrow-up" aria-hidden="true"></i>
                                             {% elif column.aria_sort == "descending" %}
-                                                <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+                                                <i class="fa-solid fa-fw fa-arrow-down" aria-hidden="true"></i>
                                             {% else %}
-                                                <i class="fa-solid fa-sort" aria-hidden="true"></i>
+                                                <i class="fa-solid fa-fw fa-sort" aria-hidden="true"></i>
                                             {% endif %}
                                             <span class="visually-hidden">
                                                 {% blocktranslate with order=column.next_label %}Sort {{ order }}{% endblocktranslate %}
@@ -127,12 +121,12 @@
                                         <th scope="row">{% if character %}{{ character }}{% else %}{{ member.username }}{% endif %}</th>
                                         <td>
                                             {% if character %}
-                                                <a href="{{ character|dotlan_corporation_url }}" target="_blank" rel="noopener">
+                                                <a href="{{ character|dotlan_corporation_url }}" class="text-reset link-offset-2" target="_blank" rel="noopener">
                                                     {{ character.corporation_name }}
                                                 </a>
                                                 {% if character.alliance_name %}
                                                     <br>
-                                                    <a href="{{ character|dotlan_alliance_url }}" target="_blank" rel="noopener">
+                                                    <a href="{{ character|dotlan_alliance_url }}" class="small text-reset link-offset-2" target="_blank" rel="noopener">
                                                         {{ character.alliance_name }}
                                                     </a>
                                                 {% endif %}
@@ -140,7 +134,7 @@
                                                 {% translate "(unknown)" %}
                                             {% endif %}
                                         </td>
-                                        <td>
+                                        <td class="text-center">
                                             {% if member.pending_removal %}
                                                 <span class="badge bg-warning-subtle text-warning-emphasis">{% translate "Yes" %}</span>
                                             {% else %}
@@ -148,7 +142,7 @@
                                             {% endif %}
                                         </td>
                                         {% for result in checks %}
-                                            <td>
+                                            <td class="text-center">
                                                 {% if result.check == True %}
                                                     <span class="badge bg-success-subtle text-success-emphasis" title="{{ result.message|audit_tooltip }}">{% translate "Pass" %}</span>
                                                 {% elif result.check == False %}
@@ -160,9 +154,9 @@
                                         {% endfor %}
                                         <td class="text-end">
                                             <a href="{% url 'securegroups:rem_user' sg.group.id member.id %}"
-                                               class="btn btn-sm btn-warning rem-user-button"
+                                               class="btn btn-sm audit-kick rem-user-button"
                                                aria-label="{% translate 'Kick Member' %}" title="{% translate 'Kick Member' %}">
-                                                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                                                <i class="fa-solid fa-user-minus" aria-hidden="true"></i>
                                             </a>
                                         </td>
                                     </tr>
@@ -196,7 +190,7 @@
                     {% endif %}
                 </div>
             {% else %}
-                <p class="mb-0">{% translate "No members match these filters." %}</p>
+                <p class="border rounded p-3 mb-0 text-center">{% translate "No members match these filters." %}</p>
             {% endif %}
         </div>
     </div>

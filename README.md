@@ -102,7 +102,7 @@ Secure Group Audit shows the latest results saved by the existing group update t
 
 Select the User, Organization, Pending removal, or any smart filter heading to sort the matching members across all pages. Select the same heading again to reverse the sort. Organization sorts by corporation, then alliance. Smart filters toggle between failures first and passes first, with unchecked members last.
 
-Use the smart filter menus above the table to show members who passed, failed, or have no saved result for each check. When you select results for multiple checks, members must match all of them.
+Open **Filters** above the table to show members who passed, failed, or have no saved result for each check. When you select results for multiple checks, members must match all of them. **Clear filters** restores the full roster and keeps the selected sort.
 
 When upgrading an existing installation, run `python manage.py migrate securegroups` before restarting the Alliance Auth web and Celery services. The existing periodic task supplies the first results after the upgrade.
 

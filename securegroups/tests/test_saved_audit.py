@@ -230,6 +230,18 @@ class SavedAuditTests(TestCase):
         self.assertContains(response, 'title="Pilot &quot;One&quot;\nPilot &amp; Two\nPilot Three\nPilot &lt;Four&gt;"')
         self.assertEqual(self.client.post(self.filter_url).json()[0]["message"], message)
 
+    def test_clear_filters_keeps_sort_when_the_list_is_empty(self):
+        response = self.client.get(self.url, {
+            "q": "missing pilot", "pending": "yes", f"result_{self.binding.pk}": "pass",
+            "sort": "organization", "direction": "desc",
+        })
+        self.assertContains(response, "No members match these filters.")
+        self.assertContains(response, f'href="{self.url}?sort=organization&amp;direction=desc">Clear filters</a>')
+
+        response = self.client.get(self.url, {"sort": "organization", "direction": "desc"})
+        self.assertContains(response, "Test Main")
+        self.assertNotContains(response, "Clear filters")
+
     def test_user_and_organization_sort_use_the_displayed_names(self):
         alpha = AuthUtils.create_user("zz-account")
         zulu = AuthUtils.create_user("aaa-account")
